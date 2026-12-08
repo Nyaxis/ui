@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -120,6 +121,11 @@ class _WindowShellState extends State<WindowShell> with WindowListener {
   Backend? _backend;
   LuauLanguageService? _luau;
   String? _presenceFile;
+  StreamSubscription<BackendEvent>? _backendEvents;
+  final _hostHistory = <BackendEvent>[];
+  BackendEvent? _hostError;
+  BackendEvent? _hostLog;
+  Timer? _hostLogTimer;
 
   bool _sidebarOpen = false;
   double _sidebarWidth = 240;
@@ -273,7 +279,11 @@ class _WindowShellState extends State<WindowShell> with WindowListener {
         backend.dispose();
         return;
       }
-      setState(() => _backend = backend);
+      setState(() {
+        _backend = backend;
+        _hostError = backend.lastError.value;
+      });
+      _backendEvents = backend.events.listen(_onBackendEvent);
       _luau = LuauLanguageService(backend);
       _tabs.luau = _luau;
       _updatePresence();
@@ -292,6 +302,8 @@ class _WindowShellState extends State<WindowShell> with WindowListener {
     _editorSettings.removeListener(_applyEditorOptions);
     _editorSettings.dispose();
     _tabs.removeListener(_updatePresence);
+    _hostLogTimer?.cancel();
+    _backendEvents?.cancel().ignore();
     _luau?.dispose().ignore();
     _backend?.dispose();
     _tabs.dispose();
@@ -318,6 +330,58 @@ class _WindowShellState extends State<WindowShell> with WindowListener {
     }
     _presenceFile = file;
     _backend?.presence(file);
+  }
+
+  /// keeps the latest host error, and the latest log long enough to be read
+  void _onBackendEvent(BackendEvent event) {
+    if (!mounted) {
+      return;
+    }
+    _hostLogTimer?.cancel();
+    setState(() {
+      _hostHistory.add(event);
+      if (_hostHistory.length > 50) {
+        _hostHistory.removeAt(0);
+      }
+      if (event.kind == BackendEventKind.error) {
+        _hostError = event;
+      } else {
+        _hostLog = event;
+      }
+    });
+    if (event.kind == BackendEventKind.log) {
+      _hostLogTimer = Timer(const Duration(seconds: 8), () {
+        if (mounted) {
+          setState(() => _hostLog = null);
+        }
+      });
+    }
+  }
+
+  void _dismissHostBand() {
+    _hostLogTimer?.cancel();
+    setState(() {
+      _hostError = null;
+      _hostLog = null;
+    });
+    _backend?.clearError();
+  }
+
+  Future<void> _showHostLog(AppTheme theme) async {
+    final recent = _hostHistory.length > 10
+        ? _hostHistory.sublist(_hostHistory.length - 10)
+        : _hostHistory;
+    await showConfirmDialog(
+      context,
+      theme: theme,
+      message: 'Host messages',
+      details: [
+        for (final event in recent)
+          '${event.kind == BackendEventKind.error ? 'error' : 'log'}: '
+              '${event.message}',
+      ],
+      buttons: const ['Close'],
+    );
   }
 
   @override
@@ -594,6 +658,7 @@ class _WindowShellState extends State<WindowShell> with WindowListener {
                           ],
                         ),
                       ),
+                      _hostBand(theme),
                       _bottomBar(theme),
                     ],
                   ),
@@ -739,6 +804,7 @@ class _WindowShellState extends State<WindowShell> with WindowListener {
 
   static const _titleBarHeight = 40.0;
   static const _bottomBarHeight = 28.0;
+  static const _hostBandHeight = 26.0;
   static const _tabBarHeight = 40.0;
 
   /// the selected tab shares the editor's color, so it reads as part of it
@@ -1147,6 +1213,68 @@ class _WindowShellState extends State<WindowShell> with WindowListener {
             },
           ),
       ],
+    );
+  }
+
+  /// the last error, or the last log for a few seconds; its text opens the
+  /// messages the host sent
+  Widget _hostBand(AppTheme theme) {
+    final event = _hostError ?? _hostLog;
+    if (event == null) {
+      return const SizedBox.shrink();
+    }
+    final error = event.kind == BackendEventKind.error;
+    final color = error ? theme.red : theme.info;
+    final code = event.code;
+    final reason =
+        error && code != null && code != 'error' && code != event.message
+        ? ' ($code)'
+        : '';
+    return Container(
+      height: _hostBandHeight,
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(color.withValues(alpha: 0.12), theme.titleBar),
+        border: Border(
+          top: BorderSide(color: theme.border, width: theme.borderWidth),
+        ),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(width: 10),
+          Container(width: 3, height: 12, color: color),
+          const SizedBox(width: 8),
+          Text(
+            error ? 'Host error$reason' : 'Host',
+            style: theme.captionStyle.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Clickable(
+              onTap: _hostHistory.isEmpty ? null : () => _showHostLog(theme),
+              child: Text(
+                event.message,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.captionStyle,
+              ),
+            ),
+          ),
+          Clickable(
+            onTap: _dismissHostBand,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: SkinnableIcon(
+                name: 'close',
+                size: 10,
+                color: theme.textDim,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
