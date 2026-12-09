@@ -36,4 +36,22 @@ void main() {
     expect(messages, ['{"jsonrpc":"2.0"}']);
     backend.dispose();
   });
+
+  test('errors and logs reach the ui, and the last error stays', () async {
+    final backend = Backend.detached();
+    final events = <BackendEvent>[];
+    backend.events.listen(events.add);
+    backend.handleLine('{"evt":"log","detail":"No Roblox clients found."}');
+    backend.handleLine('{"evt":"error","detail":"locked"}');
+    await Future<void>.delayed(Duration.zero);
+    expect(events.map((event) => event.kind), [
+      BackendEventKind.log,
+      BackendEventKind.error,
+    ]);
+    expect(events.last.message, 'locked');
+    expect(backend.lastError.value?.message, 'locked');
+    backend.clearError();
+    expect(backend.lastError.value, isNull);
+    backend.dispose();
+  });
 }
