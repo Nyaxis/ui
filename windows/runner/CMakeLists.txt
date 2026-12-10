@@ -26,10 +26,6 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTT
 # windows macros that collide with the c++ standard library
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 
-# cpp/winrt includes <experimental/coroutine> under c++17, which the msvc 14.51
-# stl rejects as removed; silence the check until the runner moves to c++20
-target_compile_definitions(${BINARY_NAME} PRIVATE "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")
-
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "windowsapp.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
